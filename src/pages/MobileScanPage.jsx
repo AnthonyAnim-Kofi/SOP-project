@@ -1,7 +1,14 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { Html5Qrcode } from 'html5-qrcode';
-
-const API_URL = '/api/scan';
+import { supabase } from '../lib/supabase';
+import { safeStopHtml5Qrcode } from '../lib/html5qrcodeSafe';
+import {
+  defaultHtml5QrcodeLibraryConfig,
+  buildScanRuntimeConfig,
+  startCameraWithFallbacks,
+  applyMobileVideoAttributes,
+  assertSecureCameraContext,
+} from '../lib/html5qrcodeCamera';
 
 export default function MobileScanPage() {
   const scannerRef = useRef(null);
@@ -13,80 +20,94 @@ export default function MobileScanPage() {
   const [scanHistory, setScanHistory] = useState([]);
   const [manualCode, setManualCode] = useState('');
   const [sending, setSending] = useState(false);
+  const [startingCamera, setStartingCamera] = useState(false);
+
+  const channelRef = useRef(null);
+  const scanDebounceRef = useRef({ code: '', at: 0 });
+
+  useEffect(() => {
+    // Open a Supabase Realtime broadcast channel for scan relay
+    channelRef.current = supabase.channel('scan-relay');
+    channelRef.current.subscribe();
+    return () => { supabase.removeChannel(channelRef.current); };
+  }, []);
 
   const sendBarcode = useCallback(async (barcode) => {
     setSending(true);
     try {
-      const res = await fetch(API_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ barcode, source: 'phone' }),
+      await channelRef.current.send({
+        type: 'broadcast',
+        event: 'scan',
+        payload: { barcode, source: 'phone', time: Date.now() },
       });
-      if (res.ok) {
-        setLastScan({ barcode, time: new Date(), status: 'sent' });
-        setScanHistory(prev => [{ barcode, time: new Date(), status: 'sent' }, ...prev].slice(0, 20));
-      } else {
-        setLastScan({ barcode, time: new Date(), status: 'error' });
-      }
+      setLastScan({ barcode, time: new Date(), status: 'sent' });
+      setScanHistory(prev => [{ barcode, time: new Date(), status: 'sent' }, ...prev].slice(0, 20));
     } catch {
       setLastScan({ barcode, time: new Date(), status: 'error' });
     }
     setSending(false);
   }, []);
 
-  const onScanSuccess = useCallback((decodedText) => {
-    // Vibrate for feedback
+  const onBarcodeDecoded = useCallback((decodedText) => {
+    const now = Date.now();
+    const { code, at } = scanDebounceRef.current;
+    if (decodedText === code && now - at < 2000) return;
+    scanDebounceRef.current = { code: decodedText, at: now };
     if (navigator.vibrate) navigator.vibrate(200);
-    sendBarcode(decodedText);
-    // Restart scanner after a short delay so they can scan the next item
-    setTimeout(() => {
-      startScannerInstance();
-    }, 1500);
+    void sendBarcode(decodedText);
   }, [sendBarcode]);
 
   const startScannerInstance = async () => {
     if (isInitializingRef.current) return;
     isInitializingRef.current = true;
-
-    if (scannerRef.current) {
-      try { await scannerRef.current.stop(); } catch {}
-      scannerRef.current = null;
-    }
-    await new Promise(r => setTimeout(r, 200));
-    if (!document.getElementById('mobile-reader')) {
+    setError('');
+    try {
+      assertSecureCameraContext();
+    } catch (e) {
+      setError(e?.message || String(e));
       isInitializingRef.current = false;
       return;
     }
+    setStartingCamera(true);
+
+    if (scannerRef.current) {
+      const prev = scannerRef.current;
+      scannerRef.current = null;
+      await safeStopHtml5Qrcode(prev);
+    }
+    await new Promise((r) => setTimeout(r, 80));
+    if (!document.getElementById('mobile-reader')) {
+      isInitializingRef.current = false;
+      setStartingCamera(false);
+      return;
+    }
     try {
-      const scanner = new Html5Qrcode('mobile-reader', {
-        formatsToSupport: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16],
-        experimentalFeatures: { useBarCodeDetectorIfSupported: true },
-      });
+      const scanner = new Html5Qrcode('mobile-reader', defaultHtml5QrcodeLibraryConfig());
       scannerRef.current = scanner;
-      await scanner.start(
-        { facingMode: 'environment' },
-        { fps: 15, qrbox: { width: 280, height: 150 }, disableFlip: false },
-        (text) => {
-          scanner.stop().catch(() => {});
-          scannerRef.current = null;
-          onScanSuccess(text);
-        },
-        () => {}
-      );
+      const runtime = buildScanRuntimeConfig();
+      await startCameraWithFallbacks(scanner, runtime, onBarcodeDecoded, () => {});
       setScanning(true);
       setError('');
+      requestAnimationFrame(() => {
+        applyMobileVideoAttributes(readerRef.current);
+        setTimeout(() => applyMobileVideoAttributes(readerRef.current), 400);
+      });
     } catch (err) {
-      setError(typeof err === 'string' ? err : 'Could not start camera. Allow camera permissions and try again.');
+      const msg = typeof err === 'string' ? err : err?.message || String(err);
+      setError(msg || 'Could not start camera. Tap Start camera again and allow access.');
+      const s = scannerRef.current;
+      scannerRef.current = null;
+      await safeStopHtml5Qrcode(s);
     } finally {
       isInitializingRef.current = false;
+      setStartingCamera(false);
     }
   };
 
-  useEffect(() => {
-    startScannerInstance();
-    return () => {
-      if (scannerRef.current) { scannerRef.current.stop().catch(() => {}); scannerRef.current = null; }
-    };
+  useEffect(() => () => {
+    const s = scannerRef.current;
+    scannerRef.current = null;
+    void safeStopHtml5Qrcode(s);
   }, []);
 
   const handleManualSend = () => {
@@ -132,20 +153,52 @@ export default function MobileScanPage() {
         </div>
       </div>
 
-      {/* Scanner View */}
+      {/* Scanner View — camera must be started with a tap (mobile browser requirement) */}
       <div style={{ padding: '16px 16px 0' }}>
-        <div
-          id="mobile-reader"
-          ref={readerRef}
-          style={{
-            width: '100%',
-            minHeight: 300,
-            borderRadius: 16,
-            overflow: 'hidden',
-            background: '#000',
-            position: 'relative',
-          }}
-        />
+        <div style={{ position: 'relative', width: '100%', borderRadius: 16, overflow: 'hidden' }}>
+          <div
+            id="mobile-reader"
+            ref={readerRef}
+            style={{
+              width: '100%',
+              minHeight: 300,
+              background: '#000',
+              position: 'relative',
+            }}
+          />
+          {!scanning && (
+            <div style={{
+              position: 'absolute',
+              inset: 0,
+              display: 'grid',
+              placeItems: 'center',
+              background: 'rgba(0,0,0,0.72)',
+              padding: 20,
+            }}>
+              <button
+                type="button"
+                onClick={startScannerInstance}
+                disabled={startingCamera}
+                style={{
+                  padding: '16px 28px',
+                  borderRadius: 14,
+                  border: 'none',
+                  background: startingCamera ? 'rgba(99,102,241,0.5)' : 'linear-gradient(135deg, #6366f1, #8b5cf6)',
+                  color: 'white',
+                  fontWeight: 800,
+                  fontSize: '1rem',
+                  cursor: startingCamera ? 'wait' : 'pointer',
+                  boxShadow: '0 8px 28px rgba(99,102,241,0.35)',
+                }}
+              >
+                {startingCamera ? 'Starting camera…' : 'Start camera'}
+              </button>
+              <div style={{ position: 'absolute', bottom: 16, left: 12, right: 12, textAlign: 'center', fontSize: '0.72rem', color: '#94a3b8', lineHeight: 1.4 }}>
+                Tap to allow camera access. Use HTTPS in production.
+              </div>
+            </div>
+          )}
+        </div>
         <style>{`
           #mobile-reader video { width: 100% !important; height: auto !important; object-fit: cover !important; display: block !important; }
           #mobile-reader img[alt="Info icon"] { display: none !important; }

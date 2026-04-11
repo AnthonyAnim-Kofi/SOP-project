@@ -7,7 +7,7 @@ import {
   FiGrid, FiShoppingCart, FiPackage, FiLayers,
   FiUsers, FiFileText, FiBarChart2,
   FiLogOut, FiSettings, FiDatabase, FiSun, FiMoon,
-  FiBell, FiChevronDown, FiUser
+  FiBell, FiChevronDown, FiUser, FiMenu, FiX
 } from 'react-icons/fi';
 
 const PAGE_TITLES = {
@@ -34,7 +34,30 @@ export default function AppLayout() {
   const notifRef = useRef(null);
   const profileRef = useRef(null);
 
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    const saved = localStorage.getItem('sidebar_collapsed');
+    if (saved !== null) return saved === 'true';
+    return window.innerWidth < 768;
+  });
+
+  const toggleSidebar = () => {
+    setSidebarCollapsed((c) => {
+      const next = !c;
+      localStorage.setItem('sidebar_collapsed', String(next));
+      return next;
+    });
+  };
+
   const pageInfo = PAGE_TITLES[location.pathname] || { title: 'QuickPOS', sub: '' };
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (window.innerWidth < 768) {
+      setSidebarCollapsed(true);
+      localStorage.setItem('sidebar_collapsed', 'true');
+    }
+  }, [location.pathname]);
 
   useEffect(() => {
     const handler = (e) => {
@@ -45,7 +68,11 @@ export default function AppLayout() {
     return () => document.removeEventListener('mousedown', handler);
   }, []);
 
-  const handleLogout = () => { logout(); navigate('/login'); };
+  const handleLogout = () => {
+    setShowNotifs(false);
+    setShowProfile(false);
+    void logout();
+  };
   const roleNotifs = user ? getForRole(user.role) : [];
 
   const navItems = [
@@ -63,10 +90,27 @@ export default function AppLayout() {
   ];
 
   return (
-    <div className="app-layout">
+    <div className={`app-layout ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
+      <button
+        type="button"
+        className="sidebar-backdrop"
+        aria-label="Close navigation menu"
+        tabIndex={-1}
+        onClick={() => setSidebarCollapsed(true)}
+      />
       {/* ── Top Header Bar ── */}
       <header className="top-header">
         <div className="header-left">
+          <button
+            type="button"
+            className="header-sidebar-toggle"
+            onClick={toggleSidebar}
+            title={sidebarCollapsed ? 'Show menu' : 'Hide menu'}
+            aria-expanded={!sidebarCollapsed}
+            aria-label={sidebarCollapsed ? 'Show sidebar' : 'Hide sidebar'}
+          >
+            {sidebarCollapsed ? <FiMenu /> : <FiX />}
+          </button>
           <div className="header-logo">
             <img src="/logo.png" alt="QuickPOS" className="logo-img" />
             <div className="logo-text">

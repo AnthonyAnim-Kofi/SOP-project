@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { Html5Qrcode } from 'html5-qrcode';
+import { safeStopHtml5Qrcode } from '../lib/html5qrcodeSafe';
 import api from '../api';
 import { FiPlus, FiSearch, FiEdit2, FiTrash2, FiPackage, FiCamera, FiX, FiSmartphone } from 'react-icons/fi';
 
@@ -25,7 +26,11 @@ function BarcodeScanner({ onScan, onClose }) {
         await scanner.start(
           { facingMode: 'environment' },
           { fps: 15, qrbox: { width: 280, height: 150 }, disableFlip: false },
-          (decodedText) => { scanner.stop().catch(() => {}); scannerRef.current = null; onScan(decodedText); },
+          (decodedText) => {
+            const s = scanner;
+            scannerRef.current = null;
+            void safeStopHtml5Qrcode(s).finally(() => onScan(decodedText));
+          },
           () => {}
         );
         if (!cancelled) setScanning(true);
@@ -34,10 +39,19 @@ function BarcodeScanner({ onScan, onClose }) {
       }
     };
     startScanner();
-    return () => { cancelled = true; if (scannerRef.current) { scannerRef.current.stop().catch(() => {}); scannerRef.current = null; } };
+    return () => {
+      cancelled = true;
+      const s = scannerRef.current;
+      scannerRef.current = null;
+      void safeStopHtml5Qrcode(s);
+    };
   }, [onScan]);
 
-  const handleClose = () => { if (scannerRef.current) { scannerRef.current.stop().catch(() => {}); scannerRef.current = null; } onClose(); };
+  const handleClose = () => {
+    const s = scannerRef.current;
+    scannerRef.current = null;
+    void safeStopHtml5Qrcode(s).finally(() => onClose());
+  };
 
   return (
     <div className="modal-overlay" onClick={e => { if (e.target === e.currentTarget) handleClose(); }}>

@@ -75,7 +75,7 @@ export default function BackupPage() {
           </div>
         )}
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 24 }}>
+        <div className="backup-actions-grid">
           <div className="card" style={{ textAlign: 'center' }}>
             <div className="stat-icon blue" style={{ width: 64, height: 64, fontSize: '1.5rem', margin: '0 auto 16px', borderRadius: 'var(--radius-lg)' }}>
               <FiDownload />

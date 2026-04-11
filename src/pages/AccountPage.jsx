@@ -1,10 +1,10 @@
 import { useState, useEffect } from 'react';
 import api from '../api';
 import { useAuth } from '../context/AuthContext';
-import { FiShield, FiKey, FiMail, FiUser, FiCalendar, FiClock } from 'react-icons/fi';
+import { FiShield, FiKey, FiUser, FiCalendar, FiClock } from 'react-icons/fi';
 
 export default function AccountPage() {
-  const { user, login } = useAuth();
+  const { user } = useAuth();
   const [sales, setSales] = useState([]);
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState({ fullName: user?.fullName || '', username: user?.username || '' });
@@ -52,9 +52,9 @@ export default function AccountPage() {
 
   return (
     <>
-      <div className="page-body animate-in">
+      <div className="page-body account-page">
         {msg && (
-          <div style={{
+          <div className="account-page__flash" style={{
             padding: '10px 16px', borderRadius: 'var(--radius-sm)', marginBottom: 20, fontSize: '0.85rem', fontWeight: 600, textAlign: 'center',
             background: msg.includes('incorrect') || msg.includes('match') || msg.includes('must') ? 'rgba(239,68,68,0.1)' : 'rgba(16,185,129,0.1)',
             border: `1px solid ${msg.includes('incorrect') || msg.includes('match') || msg.includes('must') ? 'rgba(239,68,68,0.3)' : 'rgba(16,185,129,0.3)'}`,
@@ -62,11 +62,11 @@ export default function AccountPage() {
           }}>{msg}</div>
         )}
 
-        <div style={{ display: 'grid', gridTemplateColumns: '340px 1fr', gap: 24 }}>
+        <div className="account-page__layout">
           {/* Profile Card */}
-          <div className="card">
+          <div className="card account-page__profile">
             <div style={{ textAlign: 'center', padding: '8px 0 16px' }}>
-              <div style={{
+              <div className="account-page__avatar" style={{
                 width: 80, height: 80, borderRadius: 'var(--radius-full)', margin: '0 auto 16px',
                 background: 'linear-gradient(135deg, var(--accent-primary), var(--accent-secondary))',
                 display: 'grid', placeItems: 'center', fontSize: '2rem', fontWeight: 800, color: 'white',
@@ -99,8 +99,8 @@ export default function AccountPage() {
           </div>
 
           {/* Activity & Stats */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
-            <div className="stat-cards" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
+          <div className="account-page__main">
+            <div className="stat-cards account-page__stats">
               <div className="stat-card">
                 <div className="stat-icon blue"><FiClock /></div>
                 <div>
@@ -124,24 +124,24 @@ export default function AccountPage() {
               </div>
             </div>
 
-            <div className="card">
+            <div className="card account-page__details">
               <div className="card-header">
                 <div className="card-title"><FiShield style={{ marginRight: 8, verticalAlign: 'middle' }} /> Account Details</div>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
-                <div style={{ padding: '12px 16px', background: 'var(--bg-input)', borderRadius: 'var(--radius-sm)' }}>
+              <div className="account-page__detail-grid">
+                <div className="account-page__detail-tile">
                   <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 4 }}>Full Name</div>
                   <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{user?.fullName}</div>
                 </div>
-                <div style={{ padding: '12px 16px', background: 'var(--bg-input)', borderRadius: 'var(--radius-sm)' }}>
+                <div className="account-page__detail-tile">
                   <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 4 }}>Username</div>
                   <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>@{user?.username}</div>
                 </div>
-                <div style={{ padding: '12px 16px', background: 'var(--bg-input)', borderRadius: 'var(--radius-sm)' }}>
+                <div className="account-page__detail-tile">
                   <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 4 }}>Role</div>
                   <div style={{ fontWeight: 600, color: 'var(--text-primary)', textTransform: 'capitalize' }}>{user?.role}</div>
                 </div>
-                <div style={{ padding: '12px 16px', background: 'var(--bg-input)', borderRadius: 'var(--radius-sm)' }}>
+                <div className="account-page__detail-tile">
                   <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 4 }}>User ID</div>
                   <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>#{user?.id}</div>
                 </div>

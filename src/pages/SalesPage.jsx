@@ -1,73 +1,84 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import api from '../api';
+import { supabase } from '../lib/supabase';
 import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
 import { Html5Qrcode } from 'html5-qrcode';
+import { safeStopHtml5Qrcode } from '../lib/html5qrcodeSafe';
+import {
+  defaultHtml5QrcodeLibraryConfig,
+  buildScanRuntimeConfig,
+  startCameraWithFallbacks,
+  applyMobileVideoAttributes,
+  assertSecureCameraContext,
+} from '../lib/html5qrcodeCamera';
 import { FiSearch, FiShoppingCart, FiTrash2, FiMinus, FiPlus, FiPercent, FiCamera, FiX, FiSmartphone } from 'react-icons/fi';
 
-/* ── Camera Barcode Scanner ── */
+/* ── Camera Barcode Scanner (camera starts on tap — required on many mobile browsers) ── */
 function BarcodeScanner({ onScan, onClose }) {
   const scannerRef = useRef(null);
   const readerRef = useRef(null);
   const [error, setError] = useState('');
   const [manualCode, setManualCode] = useState('');
   const [scanning, setScanning] = useState(false);
+  const [starting, setStarting] = useState(false);
 
-  useEffect(() => {
-    let cancelled = false;
-    const startScanner = async () => {
-      /* Wait a tick so the DOM element is fully mounted */
-      await new Promise(r => setTimeout(r, 150));
-      if (cancelled || !readerRef.current) return;
-      try {
-        const scanner = new Html5Qrcode('barcode-reader', {
-          formatsToSupport: [
-            0,  // QR_CODE
-            1,  // AZTEC
-            2,  // CODABAR
-            3,  // CODE_39
-            4,  // CODE_93
-            5,  // CODE_128
-            6,  // DATA_MATRIX
-            7,  // MAXICODE
-            8,  // ITF
-            9,  // EAN_13
-            10, // EAN_8
-            11, // PDF_417
-            12, // RSS_14
-            13, // RSS_EXPANDED
-            14, // UPC_A
-            15, // UPC_E
-            16, // UPC_EAN_EXTENSION
-          ],
-          experimentalFeatures: { useBarCodeDetectorIfSupported: true },
-        });
-        scannerRef.current = scanner;
-        await scanner.start(
-          { facingMode: 'environment' },
-          {
-            fps: 15,
-            qrbox: { width: 280, height: 150 },
-            disableFlip: false,
-          },
-          (decodedText) => { scanner.stop().catch(() => {}); scannerRef.current = null; onScan(decodedText); },
-          () => {}
-        );
-        if (!cancelled) setScanning(true);
-      } catch (err) {
-        if (!cancelled) setError(typeof err === 'string' ? err : 'Could not start camera. Check permissions.');
-      }
-    };
-    startScanner();
-    return () => { cancelled = true; if (scannerRef.current) { scannerRef.current.stop().catch(() => {}); scannerRef.current = null; } };
-  }, [onScan]);
+  useEffect(() => () => {
+    const s = scannerRef.current;
+    scannerRef.current = null;
+    void safeStopHtml5Qrcode(s);
+  }, []);
 
-  const handleClose = () => { if (scannerRef.current) { scannerRef.current.stop().catch(() => {}); scannerRef.current = null; } onClose(); };
+  const handleClose = () => {
+    const s = scannerRef.current;
+    scannerRef.current = null;
+    void safeStopHtml5Qrcode(s).finally(() => onClose());
+  };
+
+  const handleStartCamera = async () => {
+    setError('');
+    try {
+      assertSecureCameraContext();
+    } catch (e) {
+      setError(e?.message || String(e));
+      return;
+    }
+    setStarting(true);
+    await new Promise((r) => setTimeout(r, 80));
+    try {
+      const scanner = new Html5Qrcode('barcode-reader', defaultHtml5QrcodeLibraryConfig());
+      scannerRef.current = scanner;
+      const runtime = buildScanRuntimeConfig();
+      await startCameraWithFallbacks(
+        scanner,
+        runtime,
+        (decodedText) => {
+          const s = scannerRef.current;
+          scannerRef.current = null;
+          void safeStopHtml5Qrcode(s).finally(() => onScan(decodedText));
+        },
+        () => {}
+      );
+      setScanning(true);
+      requestAnimationFrame(() => {
+        applyMobileVideoAttributes(readerRef.current);
+        setTimeout(() => applyMobileVideoAttributes(readerRef.current), 400);
+      });
+    } catch (err) {
+      const s = scannerRef.current;
+      scannerRef.current = null;
+      await safeStopHtml5Qrcode(s);
+      const msg = typeof err === 'string' ? err : err?.message || String(err);
+      setError(msg || 'Could not start camera. Allow camera access in your browser settings.');
+    } finally {
+      setStarting(false);
+    }
+  };
 
   return (
     <div className="modal-overlay" onClick={e => { if (e.target === e.currentTarget) handleClose(); }}>
       <div className="modal animate-in" onClick={e => e.stopPropagation()} style={{ maxWidth: 480 }}>
-        <div className="modal-header"><h3>📷 Scan Barcode</h3><button className="btn btn-ghost btn-sm" onClick={handleClose}>✕</button></div>
+        <div className="modal-header"><h3>📷 Scan Barcode</h3><button type="button" className="btn btn-ghost btn-sm" onClick={handleClose}>✕</button></div>
         <div
           id="barcode-reader"
           ref={readerRef}
@@ -92,13 +103,27 @@ function BarcodeScanner({ onScan, onClose }) {
           #barcode-reader img[alt="Info icon"] { display: none !important; }
           #barcode-reader > div { max-width: 100% !important; }
         `}</style>
+        {!scanning && (
+          <div style={{ marginBottom: 14 }}>
+            <button
+              type="button"
+              className="btn btn-primary btn-lg"
+              style={{ width: '100%', justifyContent: 'center' }}
+              onClick={handleStartCamera}
+              disabled={starting}
+            >
+              {starting ? 'Starting camera…' : 'Start camera'}
+            </button>
+            
+          </div>
+        )}
         {scanning && <div style={{ textAlign: 'center', padding: '6px 12px', marginBottom: 12, borderRadius: 'var(--radius-sm)', background: 'rgba(16,185,129,0.1)', border: '1px solid rgba(16,185,129,0.3)', color: 'var(--accent-success)', fontSize: '0.78rem', fontWeight: 600 }}>🔍 Scanning… point camera at a barcode</div>}
         {error && <div style={{ padding: '10px 14px', borderRadius: 'var(--radius-sm)', marginBottom: 12, background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)', color: 'var(--accent-danger)', fontSize: '0.78rem' }}>{error}</div>}
         <p style={{ textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.78rem', margin: '0 0 12px' }}>Or enter barcode manually</p>
         <div style={{ display: 'flex', gap: 8 }}>
           <input className="form-input" placeholder="Type barcode…" value={manualCode} onChange={e => setManualCode(e.target.value)}
             onKeyDown={e => { if (e.key === 'Enter' && manualCode.trim()) { handleClose(); onScan(manualCode.trim()); } }} style={{ flex: 1 }} />
-          <button className="btn btn-primary" disabled={!manualCode.trim()} onClick={() => { handleClose(); onScan(manualCode.trim()); }}>Add</button>
+          <button type="button" className="btn btn-primary" disabled={!manualCode.trim()} onClick={() => { handleClose(); onScan(manualCode.trim()); }}>Add</button>
         </div>
       </div>
     </div>
@@ -106,6 +131,24 @@ function BarcodeScanner({ onScan, onClose }) {
 }
 
 const C = 'GH₵';
+
+/** Stable image with fallback — old/broken URLs (e.g. deprecated Unsplash source) won't leave a broken icon */
+function ProductImage({ src, name }) {
+  const [failed, setFailed] = useState(false);
+  if (failed || !src?.trim()) {
+    return <span className="product-emoji" aria-hidden>📦</span>;
+  }
+  return (
+    <img
+      src={src}
+      alt={name || 'Product'}
+      loading="lazy"
+      decoding="async"
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
+    />
+  );
+}
 
 /* ── Paystack helpers ── */
 const OFFLINE_METHODS = {
@@ -162,12 +205,83 @@ export default function SalesPage() {
   const changeSplitMethod = (i, method) => setSplits(splits.map((s, idx) => idx === i ? { ...s, method, paystackRef: null, phone: '' } : s));
   const fillRemaining = (i) => updateSplit(i, 'amount', remaining > 0 ? remaining.toFixed(2) : total.toFixed(2));
 
-  const openPayment = () => { setSplits([{ method: 'cash', amount: '', paystackRef: null, phone: '' }]); setShowPayment(true); };
+  const openPayment = () => {
+    setSplits([{ method: 'cash', amount: '', paystackRef: null, phone: '' }]);
+    setShowPayment(true);
+    setMobileCartOpen(false);
+  };
   const canCheckout = splitTotal >= total &&
     splits.every(s => parseFloat(s.amount) > 0) &&
     splits.every(s => !isPaystackMethod(s.method) || s.paystackRef);
 
   useEffect(() => { searchRef.current?.focus(); }, []);
+
+  const [isMobile, setIsMobile] = useState(false);
+  const [mobileCartOpen, setMobileCartOpen] = useState(false);
+  const [fabOffset, setFabOffset] = useState({ x: 0, y: 0 });
+  const fabWrapRef = useRef(null);
+  const fabDragRef = useRef(null);
+  const fabMovedRef = useRef(false);
+
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 768px)');
+    const apply = () => setIsMobile(mq.matches);
+    apply();
+    mq.addEventListener('change', apply);
+    return () => mq.removeEventListener('change', apply);
+  }, []);
+
+  const clampFabIntoViewport = useCallback(() => {
+    const el = fabWrapRef.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const pad = 8;
+    let dx = 0;
+    let dy = 0;
+    if (r.left < pad) dx = pad - r.left;
+    if (r.right > window.innerWidth - pad) dx = window.innerWidth - pad - r.right;
+    if (r.top < pad) dy = pad - r.top;
+    if (r.bottom > window.innerHeight - pad) dy = window.innerHeight - pad - r.bottom;
+    if (dx !== 0 || dy !== 0) {
+      setFabOffset((o) => ({ x: o.x + dx, y: o.y + dy }));
+    }
+  }, []);
+
+  const onFabPointerDown = (e) => {
+    if (e.button !== 0) return;
+    fabMovedRef.current = false;
+    fabDragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      ox: fabOffset.x,
+      oy: fabOffset.y,
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const onFabPointerMove = (e) => {
+    const d = fabDragRef.current;
+    if (!d || d.pointerId !== e.pointerId) return;
+    const dx = e.clientX - d.startX;
+    const dy = e.clientY - d.startY;
+    if (Math.hypot(dx, dy) > 8) fabMovedRef.current = true;
+    setFabOffset({ x: d.ox + dx, y: d.oy + dy });
+  };
+
+  const onFabPointerUp = (e) => {
+    const d = fabDragRef.current;
+    if (!d || d.pointerId !== e.pointerId) return;
+    fabDragRef.current = null;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch (_) { /* ignore */ }
+    requestAnimationFrame(() => clampFabIntoViewport());
+    if (!fabMovedRef.current) {
+      setMobileCartOpen((o) => !o);
+    }
+    fabMovedRef.current = false;
+  };
 
   const showFeedback = useCallback((msg) => { setScanFeedback(msg); setTimeout(() => setScanFeedback(''), 3500); }, []);
 
@@ -180,31 +294,22 @@ export default function SalesPage() {
     setShowScanner(false); setSearch(''); searchRef.current?.focus();
   }, [products, addItem, showFeedback]);
 
-  /* ── Remote Scanner Polling ── */
+  /* ── Remote Scanner (Supabase Realtime Broadcast) ── */
   const [remoteScannerActive, setRemoteScannerActive] = useState(false);
-  const lastPollTimeRef = useRef(Date.now());
 
   useEffect(() => {
-    let interval = setInterval(async () => {
-      try {
-        const res = await fetch(`/api/scan?since=${lastPollTimeRef.current}`);
-        if (res.ok) {
-          const data = await res.json();
-          setRemoteScannerActive(true); 
-          if (data.scans && data.scans.length > 0) {
-            data.scans.forEach(scan => {
-              if (scan.time > lastPollTimeRef.current) {
-                lastPollTimeRef.current = scan.time;
-                handleBarcodeScan(scan.barcode);
-              }
-            });
-          }
+    const channel = supabase
+      .channel('scan-relay')
+      .on('broadcast', { event: 'scan' }, ({ payload }) => {
+        if (payload?.barcode) {
+          setRemoteScannerActive(true);
+          handleBarcodeScan(payload.barcode);
         }
-      } catch (err) {
-        setRemoteScannerActive(false);
-      }
-    }, 1500);
-    return () => clearInterval(interval);
+      })
+      .subscribe((status) => {
+        if (status !== 'SUBSCRIBED') setRemoteScannerActive(false);
+      });
+    return () => { supabase.removeChannel(channel); };
   }, [handleBarcodeScan]);
 
   const onSearchKey = (e) => {
@@ -284,31 +389,77 @@ export default function SalesPage() {
     }
   };
 
+  const renderCartBody = () => (
+    <>
+      <div className="cart-header">
+        <h3><FiShoppingCart style={{ marginRight: 8, verticalAlign: 'middle' }} /> Cart ({items.length})</h3>
+        {items.length > 0 && <button type="button" className="btn btn-ghost btn-sm" onClick={clearCart}>Clear</button>}
+      </div>
+      {items.length === 0 ? (
+        <div className="cart-empty"><FiShoppingCart /><p>Cart is empty<br />Scan or click products</p></div>
+      ) : (
+        <div className="cart-items">
+          {items.map((item) => (
+            <div key={item.productId} className="cart-item">
+              <div className="item-info"><div className="item-name">{item.name}</div><div className="item-price">{C}{item.price.toFixed(2)} ea</div></div>
+              <div className="qty-control">
+                <button type="button" onClick={() => updateQuantity(item.productId, item.quantity - 1)}><FiMinus /></button>
+                <span>{item.quantity}</span>
+                <button type="button" onClick={() => item.quantity < item.maxStock && updateQuantity(item.productId, item.quantity + 1)}><FiPlus /></button>
+              </div>
+              <div className="item-subtotal">{C}{item.subtotal.toFixed(2)}</div>
+              <button type="button" className="btn btn-ghost btn-sm btn-icon" onClick={() => removeItem(item.productId)}><FiTrash2 /></button>
+            </div>
+          ))}
+        </div>
+      )}
+      {items.length > 0 && (
+        <>
+          <div className="cart-summary">
+            <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+              <select className="form-select" style={{ flex: 1, padding: '6px 10px', fontSize: '0.78rem' }} value={customer?.id || ''} onChange={(e) => { const c = customers.find((x) => x.id === Number(e.target.value)); setCustomer(c || null); }}>
+                <option value="">Walk-in Customer</option>
+                {customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4, background: 'var(--bg-input)', borderRadius: 'var(--radius-sm)', padding: '0 10px', border: '1px solid var(--border-subtle)' }}>
+                <FiPercent style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }} /><input type="number" style={{ width: 40, border: 'none', background: 'transparent', color: 'var(--text-primary)', fontSize: '0.8rem', outline: 'none' }} value={discount} onChange={(e) => setDiscount(Math.min(100, Math.max(0, Number(e.target.value))))} placeholder="0" />
+              </div>
+            </div>
+            <div className="summary-row"><span>Subtotal</span><span>{C}{subtotal.toFixed(2)}</span></div>
+            <div className="summary-row"><span>Tax (16% VAT)</span><span>{C}{tax.toFixed(2)}</span></div>
+            {discountAmount > 0 && <div className="summary-row" style={{ color: 'var(--accent-success)' }}><span>Discount ({discount}%)</span><span>-{C}{discountAmount.toFixed(2)}</span></div>}
+            <div className="summary-row total"><span>Total</span><span>{C}{total.toFixed(2)}</span></div>
+          </div>
+          <div className="cart-actions"><button type="button" className="btn btn-success btn-lg" onClick={openPayment}>Pay {C}{total.toFixed(2)}</button></div>
+        </>
+      )}
+    </>
+  );
+
   return (
     <>
       <div className="page-body">
         <div className="pos-layout animate-in">
           {/* Products */}
           <div className="pos-products">
-            <div className="toolbar" style={{ marginBottom: 12 }}>
-              <div className="search-bar" style={{ flex: 1, position: 'relative' }}>
+            <div className="toolbar pos-page-toolbar pos-page-toolbar--compact" style={{ marginBottom: 12 }}>
+              <div className="search-bar" style={{ flex: 1, position: 'relative', minWidth: 0 }}>
                 <FiSearch className="search-icon" />
                 <input ref={searchRef} className="form-input" placeholder="Search or scan barcode… (Enter to add)" value={search}
                   onChange={e => setSearch(e.target.value)} onKeyDown={onSearchKey} style={{ paddingLeft: 40, paddingRight: 36 }} autoFocus />
-                {search && <button onClick={() => { setSearch(''); searchRef.current?.focus(); }} style={{ position:'absolute',right:10,top:'50%',transform:'translateY(-50%)',background:'none',border:'none',color:'var(--text-muted)',cursor:'pointer' }}><FiX /></button>}
+                {search && <button type="button" onClick={() => { setSearch(''); searchRef.current?.focus(); }} style={{ position:'absolute',right:10,top:'50%',transform:'translateY(-50%)',background:'none',border:'none',color:'var(--text-muted)',cursor:'pointer' }}><FiX /></button>}
               </div>
-              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+              <div className="pos-toolbar-actions" style={{ display: 'flex', gap: 6, alignItems: 'center', flexShrink: 0 }}>
                 {remoteScannerActive && (
-                  <div style={{
-                    display: 'flex', alignItems: 'center', gap: 4, padding: '0 10px', height: 40,
-                    borderRadius: 'var(--radius-md)', background: 'rgba(16,185,129,0.1)',
-                    border: '1px solid rgba(16,185,129,0.3)', color: 'var(--accent-success)',
-                    fontSize: '0.8rem', fontWeight: 600, whiteSpace: 'nowrap'
-                  }}>
-                    <FiSmartphone /> Phone Connected
+                  <div className="pos-remote-badge">
+                    <FiSmartphone aria-hidden />
+                    <span className="pos-remote-badge__text">Phone Connected</span>
                   </div>
                 )}
-                <button className="btn btn-primary" onClick={() => setShowScanner(true)}><FiCamera /> Webcams</button>
+                <button type="button" className="btn btn-primary pos-camera-btn" onClick={() => setShowScanner(true)} aria-label="Open camera scanner">
+                  <FiCamera aria-hidden />
+                  <span className="pos-camera-btn__label">Webcams</span>
+                </button>
               </div>
             </div>
 
@@ -349,7 +500,7 @@ export default function SalesPage() {
                   return categoryOrder.length > 0 ? categoryOrder.map(cat => (
                     <div key={cat} className="category-section">
                       <div className="category-section-header">
-                        <h4>{cat}</h4>
+                        <h2 className="pos-category-heading">{cat}</h2>
                         <span className="category-section-count">{grouped[cat].length} items</span>
                       </div>
                       <div className="product-grid">
@@ -358,7 +509,7 @@ export default function SalesPage() {
                           return (
                             <div key={p.id} className={`product-tile ${p.quantity<=0?'out-of-stock':''}`} onClick={() => p.quantity>0 && addItem(p)}>
                               <div className="product-img">
-                                {p.image ? <img src={p.image} alt={p.name} loading="lazy" /> : <span className="product-emoji">📦</span>}
+                                <ProductImage src={p.image} name={p.name} />
                                 {p.quantity <= 5 && p.quantity > 0 && <span className="stock-badge low">Low</span>}
                                 {p.quantity <= 0 && <span className="stock-badge out">Sold Out</span>}
                                 {inCart && <span className="cart-qty-badge">{inCart.quantity}</span>}
@@ -383,13 +534,18 @@ export default function SalesPage() {
                 })()
               ) : (
                 /* ── Single category flat grid ── */
+                <>
+                <div className="category-section-header">
+                  <h2 className="pos-category-heading">{selectedCategory}</h2>
+                  <span className="category-section-count">{filtered.length} items</span>
+                </div>
                 <div className="product-grid">
                   {filtered.map(p => {
                     const inCart = items.find(i => i.productId === p.id);
                     return (
                       <div key={p.id} className={`product-tile ${p.quantity<=0?'out-of-stock':''}`} onClick={() => p.quantity>0 && addItem(p)}>
                         <div className="product-img">
-                          {p.image ? <img src={p.image} alt={p.name} loading="lazy" /> : <span className="product-emoji">📦</span>}
+                          <ProductImage src={p.image} name={p.name} />
                           {p.quantity <= 5 && p.quantity > 0 && <span className="stock-badge low">Low</span>}
                           {p.quantity <= 0 && <span className="stock-badge out">Sold Out</span>}
                           {inCart && <span className="cart-qty-badge">{inCart.quantity}</span>}
@@ -408,57 +564,57 @@ export default function SalesPage() {
                   })}
                   {filtered.length===0 && <div style={{gridColumn:'1/-1',textAlign:'center',padding:'60px 20px',color:'var(--text-muted)',fontSize:'0.9rem'}}>No products match your search</div>}
                 </div>
+                </>
               )}
             </div>
           </div>
 
-          {/* Cart */}
-          <div className="pos-cart">
-            <div className="cart-header">
-              <h3><FiShoppingCart style={{marginRight:8,verticalAlign:'middle'}}/> Cart ({items.length})</h3>
-              {items.length>0 && <button className="btn btn-ghost btn-sm" onClick={clearCart}>Clear</button>}
-            </div>
-            {items.length===0 ? (
-              <div className="cart-empty"><FiShoppingCart /><p>Cart is empty<br/>Scan or click products</p></div>
-            ) : (
-              <div className="cart-items">
-                {items.map(item => (
-                  <div key={item.productId} className="cart-item">
-                    <div className="item-info"><div className="item-name">{item.name}</div><div className="item-price">{C}{item.price.toFixed(2)} ea</div></div>
-                    <div className="qty-control">
-                      <button onClick={() => updateQuantity(item.productId,item.quantity-1)}><FiMinus/></button>
-                      <span>{item.quantity}</span>
-                      <button onClick={() => item.quantity<item.maxStock && updateQuantity(item.productId,item.quantity+1)}><FiPlus/></button>
-                    </div>
-                    <div className="item-subtotal">{C}{item.subtotal.toFixed(2)}</div>
-                    <button className="btn btn-ghost btn-sm btn-icon" onClick={() => removeItem(item.productId)}><FiTrash2/></button>
-                  </div>
-                ))}
-              </div>
-            )}
-            {items.length>0 && (
-              <>
-                <div className="cart-summary">
-                  <div style={{display:'flex',gap:8,marginBottom:8}}>
-                    <select className="form-select" style={{flex:1,padding:'6px 10px',fontSize:'0.78rem'}} value={customer?.id||''} onChange={e=>{const c=customers.find(c=>c.id===Number(e.target.value));setCustomer(c||null);}}>
-                      <option value="">Walk-in Customer</option>
-                      {customers.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
-                    </select>
-                    <div style={{display:'flex',alignItems:'center',gap:4,background:'var(--bg-input)',borderRadius:'var(--radius-sm)',padding:'0 10px',border:'1px solid var(--border-subtle)'}}>
-                      <FiPercent style={{fontSize:'0.8rem',color:'var(--text-muted)'}}/><input type="number" style={{width:40,border:'none',background:'transparent',color:'var(--text-primary)',fontSize:'0.8rem',outline:'none'}} value={discount} onChange={e=>setDiscount(Math.min(100,Math.max(0,Number(e.target.value))))} placeholder="0"/>
-                    </div>
-                  </div>
-                  <div className="summary-row"><span>Subtotal</span><span>{C}{subtotal.toFixed(2)}</span></div>
-                  <div className="summary-row"><span>Tax (16% VAT)</span><span>{C}{tax.toFixed(2)}</span></div>
-                  {discountAmount>0 && <div className="summary-row" style={{color:'var(--accent-success)'}}><span>Discount ({discount}%)</span><span>-{C}{discountAmount.toFixed(2)}</span></div>}
-                  <div className="summary-row total"><span>Total</span><span>{C}{total.toFixed(2)}</span></div>
-                </div>
-                <div className="cart-actions"><button className="btn btn-success btn-lg" onClick={openPayment}>Pay {C}{total.toFixed(2)}</button></div>
-              </>
-            )}
+          {/* Cart — desktop / tablet; mobile uses FAB + sheet */}
+          <div className="pos-cart pos-cart--desktop">
+            {renderCartBody()}
           </div>
         </div>
       </div>
+
+      {isMobile && (
+        <>
+          <div
+            ref={fabWrapRef}
+            className="pos-mobile-cart-fab-wrap"
+            style={{ transform: `translate(${fabOffset.x}px, ${fabOffset.y}px)` }}
+          >
+            <button
+              type="button"
+              className="pos-mobile-cart-fab"
+              aria-expanded={mobileCartOpen}
+              aria-label={mobileCartOpen ? 'Close cart' : 'Open cart'}
+              onPointerDown={onFabPointerDown}
+              onPointerMove={onFabPointerMove}
+              onPointerUp={onFabPointerUp}
+              onPointerCancel={onFabPointerUp}
+            >
+              <FiShoppingCart className="pos-mobile-cart-fab__icon" aria-hidden />
+              {items.length > 0 && (
+                <span className="pos-mobile-cart-fab__badge">{items.length}</span>
+              )}
+            </button>
+          </div>
+          {mobileCartOpen && (
+            <div className="pos-mobile-cart-sheet" role="dialog" aria-modal="true" aria-label="Shopping cart">
+              <button type="button" className="pos-mobile-cart-sheet__backdrop" onClick={() => setMobileCartOpen(false)} aria-label="Close cart" />
+              <div className="pos-mobile-cart-sheet__panel">
+                <div className="pos-mobile-cart-sheet__header">
+                  <div className="pos-mobile-cart-sheet__handle" aria-hidden />
+                  <button type="button" className="pos-mobile-cart-sheet__close btn btn-ghost btn-sm btn-icon" onClick={() => setMobileCartOpen(false)} aria-label="Close cart"><FiX /></button>
+                </div>
+                <div className="pos-mobile-cart-sheet__scroll">
+                  <div className="pos-cart pos-cart--sheet">{renderCartBody()}</div>
+                </div>
+              </div>
+            </div>
+          )}
+        </>
+      )}
 
       {showScanner && <BarcodeScanner onScan={handleBarcodeScan} onClose={()=>setShowScanner(false)}/>}
 
@@ -497,7 +653,7 @@ export default function SalesPage() {
                   {paystackKey && (
                     <>
                       <div style={{fontSize:'0.65rem',color:'var(--text-muted)',fontWeight:700,textTransform:'uppercase',letterSpacing:0.5,marginBottom:5}}>🔒 Paystack</div>
-                      <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:6,marginBottom:10}}>
+                      <div className="pos-paystack-grid">
                         {Object.entries(PAYSTACK_METHODS).map(([key, label]) => (
                           <button key={key} className={`btn ${split.method===key?'btn-primary':'btn-ghost'} btn-sm`}
                             style={{justifyContent:'center',fontSize:'0.73rem'}}

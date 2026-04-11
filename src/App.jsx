@@ -3,8 +3,6 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { CartProvider } from './context/CartContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { NotificationProvider } from './context/NotificationContext';
-import { useEffect } from 'react';
-import { seedDatabase } from './db';
 
 import AppLayout from './layouts/AppLayout';
 import LoginPage from './pages/LoginPage';
@@ -30,8 +28,6 @@ function ProtectedRoute({ children, roles }) {
 
 function AppRoutes() {
   const { user, loading } = useAuth();
-
-  useEffect(() => { seedDatabase(); }, []);
 
   if (loading) return null;
 

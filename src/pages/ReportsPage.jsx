@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import api from '../api';
 import { Bar, Line, Doughnut } from 'react-chartjs-2';
 import {
@@ -15,6 +15,8 @@ export default function ReportsPage() {
   const [products, setProducts] = useState([]);
   const [users, setUsers] = useState([]);
   const [tab, setTab] = useState('sales');
+  /** Days of daily history for Revenue + Transactions charts (inclusive of today) */
+  const [chartDayRange, setChartDayRange] = useState(14);
 
   useEffect(() => {
     api.get('/sales').then(setSales).catch(() => {});
@@ -41,16 +43,23 @@ export default function ReportsPage() {
     },
   };
 
-  // Daily sales (last 14 days)
-  const last14 = Array.from({ length: 14 }, (_, i) => {
-    const d = new Date(); d.setDate(d.getDate() - (13 - i)); return d;
-  });
+  const dayRangeOptions = [7, 14, 30, 60, 90];
+
+  const chartDays = useMemo(() => {
+    const n = chartDayRange;
+    return Array.from({ length: n }, (_, i) => {
+      const d = new Date();
+      d.setHours(0, 0, 0, 0);
+      d.setDate(d.getDate() - (n - 1 - i));
+      return d;
+    });
+  }, [chartDayRange]);
 
   const dailySalesData = {
-    labels: last14.map(d => d.toLocaleDateString('en', { month: 'short', day: 'numeric' })),
+    labels: chartDays.map(d => d.toLocaleDateString('en', { month: 'short', day: 'numeric' })),
     datasets: [{
-      label: 'Revenue ($)',
-      data: last14.map(day => sales.filter(s => new Date(s.date).toDateString() === day.toDateString()).reduce((sum, s) => sum + s.total, 0)),
+      label: 'Revenue (GH₵)',
+      data: chartDays.map(day => sales.filter(s => new Date(s.date).toDateString() === day.toDateString()).reduce((sum, s) => sum + s.total, 0)),
       backgroundColor: chartColors.bg,
       borderColor: chartColors.border,
       borderWidth: 2,
@@ -61,10 +70,10 @@ export default function ReportsPage() {
   };
 
   const dailyCountData = {
-    labels: last14.map(d => d.toLocaleDateString('en', { month: 'short', day: 'numeric' })),
+    labels: chartDays.map(d => d.toLocaleDateString('en', { month: 'short', day: 'numeric' })),
     datasets: [{
       label: 'Transactions',
-      data: last14.map(day => sales.filter(s => new Date(s.date).toDateString() === day.toDateString()).length),
+      data: chartDays.map(day => sales.filter(s => new Date(s.date).toDateString() === day.toDateString()).length),
       backgroundColor: 'rgba(16, 185, 129, 0.5)',
       borderColor: '#10b981',
       borderWidth: 2,
@@ -150,7 +159,7 @@ export default function ReportsPage() {
   return (
     <>
       <div className="page-body animate-in">
-        <div style={{ display: 'flex', gap: 8, marginBottom: 24 }}>
+        <div className="reports-tab-row" style={{ display: 'flex', gap: 8, marginBottom: 24 }}>
           {tabs.map(t => (
             <button key={t.key} className={`btn ${tab === t.key ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setTab(t.key)}>
               {t.icon} {t.label}
@@ -183,13 +192,32 @@ export default function ReportsPage() {
                 </div>
               </div>
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 24 }}>
+            <div style={{ marginBottom: 16, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
+              <span style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Daily charts — period:</span>
+              <div className="category-pills" style={{ paddingBottom: 0 }}>
+                {dayRangeOptions.map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    className={`category-pill ${chartDayRange === d ? 'active' : ''}`}
+                    onClick={() => setChartDayRange(d)}
+                  >
+                    {d} days
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 320px), 1fr))', gap: 24 }}>
               <div className="card">
-                <div className="card-header"><div className="card-title">Revenue (14 Days)</div></div>
+                <div className="card-header">
+                  <div className="card-title">Revenue (last {chartDayRange} days)</div>
+                </div>
                 <div className="chart-container"><Line data={dailySalesData} options={baseOptions} /></div>
               </div>
               <div className="card">
-                <div className="card-header"><div className="card-title">Transactions (14 Days)</div></div>
+                <div className="card-header">
+                  <div className="card-title">Transactions (last {chartDayRange} days)</div>
+                </div>
                 <div className="chart-container"><Bar data={dailyCountData} options={baseOptions} /></div>
               </div>
             </div>
@@ -197,7 +225,7 @@ export default function ReportsPage() {
         )}
 
         {tab === 'products' && (
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 24 }}>
+          <div className="reports-products-grid">
             <div className="card">
               <div className="card-header"><div className="card-title">Top Products by Revenue</div></div>
               <div className="chart-container"><Bar data={productChartData} options={baseOptions} /></div>
